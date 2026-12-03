@@ -96,13 +96,13 @@ new Spiderfy(map, options)
   - **`renderMethod`** - set to "3D" for this experimental render feature [string] [default: 'flat']
 
 #### Functions
-- `applyTo(layerId)` apply the spiderfier on a layer [function]
+- `applyTo(layerId)` apply the spiderfier on a layer, calling it again for the same layer (e.g. after removing and re-adding that layer) replaces the earlier registration [function]
 
   - `layerId` maplibre/mapbox layer id [string]
 
 - `spiderfy(layerId, clusterId)` activates spiderfying for a specific cluster programmatically. The specified cluster must be visible in the current map view for spiderfication to occur.
 
-- `unspiderfyAll()` clears any active spiderfication from the map [function]
+- `unspiderfyAll()` clears any active spiderfication from the map and detaches the spiderfier from every layer it was applied to, call `applyTo` again to re-enable it [function]
 
 ## Contributing
 If an [issue](https://github.com/nazka/map-gl-js-spiderfy/issues) has a `help wanted` tag this means you can pick it up, just let us know.

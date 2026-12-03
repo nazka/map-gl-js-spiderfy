@@ -20,13 +20,8 @@ class Spiderfy {
         ...(options?.spiralOptions || {}),
       },
     };
-    this.mapevents = {
-      click: null,
-      zoom: null,
-      zoomend: null,
-      idle: null,
-      mousemove: null,
-    }
+    this.mapevents = {};
+    this.spiderfyRequestId = 0;
   }
 
   applyTo(layerId) {
@@ -37,7 +32,11 @@ class Spiderfy {
     }
     const source = this.map.getSource(layer.source);
 
-    this.map.once('idle', this.mapevents.idle = () => {
+    // re-applying to the same layer replaces its handlers instead of stacking a second set
+    this._removeMapEvents(layerId);
+    const mapevents = this.mapevents[layerId] = {};
+
+    this.map.once('idle', mapevents.idle = () => {
       const layout = layer.layout?._values ? {} : (layer.layout || {});
       const paint = layer.paint?._values ? {} : (layer.paint || {});
 
@@ -53,7 +52,7 @@ class Spiderfy {
         });
       }
 
-      this.map.on('click', this.mapevents.click = (e) => {
+      this.map.on('click', mapevents.click = (e) => {
         const { closeOnLeafClick, forceSpiderifyMinZoom } = this.options;
         const features = this.map.queryRenderedFeatures(e.point);
 
@@ -76,7 +75,9 @@ class Spiderfy {
           this.clickedParentClusterStyle = { type: layer.type, layout, paint };
 
           if (!forceSpiderifyMinZoom || forceSpiderifyMinZoom > this.map.getZoom()) {
+            const requestId = this.spiderfyRequestId;
             source.getClusterExpansionZoom(cluster.properties.cluster_id).then((zoom) => {
+              if (requestId !== this.spiderfyRequestId) return;
               if (zoom > forceSpiderifyMinZoom || zoom > this.map.getMaxZoom()) {
                 this.spiderfy(layerId, cluster.properties.cluster_id);
               } else {
@@ -92,7 +93,7 @@ class Spiderfy {
       });
 
       if (this.options.onLeafHover) {
-        this.map.on('mousemove', this.mapevents.mousemove = (e) => {
+        this.map.on('mousemove', mapevents.mousemove = (e) => {
           const features = this.map.queryRenderedFeatures(e.point);
           const leaf = features.find(f => f.layer.id.includes(`${layerId}-spiderfy-leaf`));
 
@@ -108,7 +109,7 @@ class Spiderfy {
         });
       }
 
-      this.map.on('zoom', this.mapevents.zoom = async () => {
+      this.map.on('zoom', mapevents.zoom = async () => {
         if (!this.spiderifiedCluster) return;
 
         const currentCluster = this.spiderifiedCluster;
@@ -131,7 +132,7 @@ class Spiderfy {
         }
       })
 
-      this.map.on('zoomend', this.mapevents.zoomend = () => {
+      this.map.on('zoomend', mapevents.zoomend = () => {
         this._updateSpiderifiedClusterCoords();
       })
     });
@@ -141,6 +142,8 @@ class Spiderfy {
     const { maxLeaves } = this.options;
     
     this._clearSpiderifiedCluster();
+    this.spiderfyRequestId += 1;
+    const requestId = this.spiderfyRequestId;
 
     const layer = this.map.getLayer(layerId);
     const source = this.map.getSource(layer.source);
@@ -148,41 +151,33 @@ class Spiderfy {
     const features = this.map.querySourceFeatures(layer.source);
     const cluster = features.find(f => f.properties && f.properties.cluster_id === clusterId);
 
+    const drawLeaves = (leaves) => {
+      // a newer spiderfy or an unspiderfyAll happened while the leaves were loading
+      if (requestId !== this.spiderfyRequestId || !this.map.getLayer(layerId)) return;
+      this.spiderifiedCluster = { cluster, leaves };
+      this._createSpiderfyLayers(layerId, leaves, cluster.geometry.coordinates);
+    };
+
     if (source.getClusterLeaves.toString().includes('sendAsync')) {
-      source.getClusterLeaves(clusterId, maxLeaves, 0).then((leaves) => {
-        this.spiderifiedCluster = { cluster, leaves };
-        this._createSpiderfyLayers(layerId, leaves, cluster.geometry.coordinates);
-      });
+      source.getClusterLeaves(clusterId, maxLeaves, 0).then(drawLeaves);
     } else {
-      source.getClusterLeaves(clusterId, maxLeaves, 0, (error, leaves) => {
-        this.spiderifiedCluster = { cluster, leaves };
-        this._createSpiderfyLayers(layerId, leaves, cluster.geometry.coordinates);
-      });
+      source.getClusterLeaves(clusterId, maxLeaves, 0, (error, leaves) => drawLeaves(leaves));
     }
   }
 
   unspiderfyAll() {
-    if (this.mapevents.click) {
-      this.map.off('click', this.mapevents.click);
-      this.mapevents.click = null;
-    }
-    if (this.mapevents.zoom) {
-      this.map.off('zoom', this.mapevents.zoom);
-      this.mapevents.zoom = null;
-    }
-    if (this.mapevents.zoomend) {
-      this.map.off('zoomend', this.mapevents.zoomend);
-      this.mapevents.zoomend = null;
-    }
-    if (this.mapevents.idle) {
-      this.map.off('idle', this.mapevents.idle);
-      this.mapevents.idle = null;
-    }
-    if (this.mapevents.mousemove) {
-      this.map.off('mousemove', this.mapevents.mousemove);
-      this.mapevents.mousemove = null;
-    }
+    Object.keys(this.mapevents).forEach(layerId => this._removeMapEvents(layerId));
+    this.spiderfyRequestId += 1;
     this._clearSpiderifiedCluster();
+  }
+
+  _removeMapEvents(layerId) {
+    const mapevents = this.mapevents[layerId];
+    if (!mapevents) return;
+    Object.keys(mapevents).forEach((type) => {
+      this.map.off(type, mapevents[type]);
+    });
+    delete this.mapevents[layerId];
   }
 
   _calculatePointsInCircle(totalPoints) {
